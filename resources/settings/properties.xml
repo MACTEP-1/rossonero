@@ -37,4 +37,13 @@
          in Analog. Default true (on); off entirely skips the calculation
          if the user doesn't want it. -->
     <property id="ShowStepRing" type="boolean">true</property>
+
+    <!-- Optional "Follow a team" score line (TeamScoreService.mc). OFF by
+         default. FollowTeamId is a football-data.org team ID picked from
+         the list (0 = "Other", which uses FollowTeamCustomId instead).
+         FootballDataKey is the user's OWN free football-data.org key. -->
+    <property id="FollowTeam" type="boolean">false</property>
+    <property id="FollowTeamId" type="number">0</property>
+    <property id="FollowTeamCustomId" type="number">0</property>
+    <property id="FootballDataKey" type="string"></property>
 </properties>

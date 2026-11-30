@@ -6,6 +6,7 @@ using Toybox.ActivityMonitor;
 using Toybox.Time;
 using Toybox.Time.Gregorian;
 using Toybox.Application.Properties;
+using Toybox.Application.Storage;
 using Toybox.Timer;
 using Toybox.Math;
 using Toybox.Weather;
@@ -365,10 +366,16 @@ class RossoneroView extends WatchUi.WatchFace {
     // ---- Date -------------------------------------------------------------
 
     function drawDate(dc as Graphics.Dc, w as Lang.Number, h as Lang.Number, now as Gregorian.Info, awake as Lang.Boolean) as Void {
-        var weekday = now.day_of_week as Lang.String;
-        var day = now.day as Lang.Number;
-        var str = weekday.toUpper() + " " + day.format("%d");
-        var color = awake ? DIM : 0x777777;
+        // On match days of the followed team, the score line takes over
+        // this spot (in brighter white) - see teamScoreText() below.
+        var str = teamScoreText();
+        var color = awake ? FG : 0x777777;
+        if (str == null) {
+            var weekday = now.day_of_week as Lang.String;
+            var day = now.day as Lang.Number;
+            str = weekday.toUpper() + " " + day.format("%d");
+            color = awake ? DIM : 0x777777;
+        }
 
         var textWidth = dc.getTextWidthInPixels(str, Graphics.FONT_SMALL);
         var dashGap = textWidth * 0.5 + w * 0.03;
@@ -388,6 +395,98 @@ class RossoneroView extends WatchUi.WatchFace {
             dc.drawLine(w * 0.5 - dashGap - w * 0.05, y, w * 0.5 - dashGap, y);
             dc.drawLine(w * 0.5 + dashGap, y, w * 0.5 + dashGap + w * 0.05, y);
         }
+    }
+
+    // ---- Optional "Follow a team" score line ------------------------------
+    //
+    // Fed by TeamScoreService.mc (background fetch every 5 minutes while
+    // the feature is on). Replaces the date line:
+    //   - from 90 min before kickoff:  "MIL v INT 20:45"
+    //   - while live:                  "MIL 1-0 INT"  ("... HT" at half time)
+    //   - after the final whistle:     "MIL 2-1 INT FT", until 5h after kickoff
+    // Home team first. Returns null (= show the date) the rest of the
+    // time, or when the feature is off. Same logic as milan-personal's
+    // milanScoreText(), which was tested on a real Venu 2 during a match.
+    function teamScoreText() as Lang.String or Null {
+        if (!TeamScore.enabled()) {
+            return null;
+        }
+        var data = Storage.getValue("teamScore");
+        if (!(data instanceof Lang.Dictionary)) {
+            return null;
+        }
+        // Ignore a result fetched for a team the user has since switched
+        // away from.
+        var tid = data["tid"];
+        if (!(tid instanceof Lang.Number) || tid != TeamScore.teamId()) {
+            return null;
+        }
+        var list = data["m"];
+        if (!(list instanceof Lang.Array)) {
+            return null;
+        }
+
+        var now = Time.now().value();
+        var best = null as Lang.Dictionary or Null;
+        var bestRank = 0;
+        for (var i = 0; i < list.size(); i += 1) {
+            var m = list[i];
+            if (m instanceof Lang.Dictionary) {
+                var rank = matchRank(m, now);
+                if (rank > bestRank) {
+                    best = m;
+                    bestRank = rank;
+                }
+            }
+        }
+        if (best == null) {
+            return null;
+        }
+
+        var home = best["h"] as Lang.String;
+        var away = best["a"] as Lang.String;
+        if (bestRank == 1) {
+            // Not started yet, as far as the (delayed) data knows.
+            var kick = best["k"] as Lang.Number;
+            if (now < kick) {
+                return home + " v " + away + " " + sunMomentText(new Time.Moment(kick));
+            }
+            return home + " v " + away;
+        }
+
+        var line = home + " " + goalsText(best["hg"]) + "-" + goalsText(best["ag"]) + " " + away;
+        if (bestRank == 2) {
+            return line + " FT";
+        }
+        if ((best["s"] as Lang.String).equals("PAUSED")) {
+            return line + " HT";
+        }
+        return line;
+    }
+
+    // 3 = live, 2 = recently finished, 1 = about to start, 0 = don't show.
+    function matchRank(m as Lang.Dictionary, now as Lang.Number) as Lang.Number {
+        var k = m["k"];
+        var s = m["s"];
+        if (!(k instanceof Lang.Number) || !(s instanceof Lang.String)) {
+            return 0;
+        }
+        if (s.equals("IN_PLAY") || s.equals("PAUSED") || s.equals("EXTRA_TIME") || s.equals("PENALTY_SHOOTOUT")) {
+            // Time-boxed so a stale "live" score can't stick around forever
+            // if the phone drops off mid-match.
+            return (now < k + 4 * 3600) ? 3 : 0;
+        }
+        if (s.equals("FINISHED") || s.equals("AWARDED")) {
+            return (now >= k && now < k + 5 * 3600) ? 2 : 0;
+        }
+        if (s.equals("SCHEDULED") || s.equals("TIMED")) {
+            return (now >= k - 90 * 60 && now < k + 3 * 3600) ? 1 : 0;
+        }
+        return 0; // POSTPONED, SUSPENDED, CANCELLED
+    }
+
+    function goalsText(g) as Lang.String {
+        return (g instanceof Lang.Number && g >= 0) ? g.format("%d") : "0";
     }
 
     // ---- Time: hour in fg white, colon+minute in accent red ---------------
